@@ -1,0 +1,168 @@
+version: "3.9"
+
+x-common-env: &common-env
+  MONGO_HOST: mongodb
+  MONGO_PORT: 27017
+  MONGO_USER: ${MONGO_USER:-admin}
+  MONGO_PASSWORD: ${MONGO_PASSWORD:-adminpass}
+  MONGO_DB: ${MONGO_DB:-wrc_db}
+  MONGO_LANDING_COLLECTION: ${MONGO_LANDING_COLLECTION:-landing_zone}
+  MONGO_TRANSFORMED_COLLECTION: ${MONGO_TRANSFORMED_COLLECTION:-transformed_zone}
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+  MINIO_SECURE: "false"
+  MINIO_LANDING_BUCKET: ${MINIO_LANDING_BUCKET:-wrc-landing-zone}
+  MINIO_TRANSFORMED_BUCKET: ${MINIO_TRANSFORMED_BUCKET:-wrc-transformed-zone}
+  SCRAPY_CONCURRENT_REQUESTS: ${SCRAPY_CONCURRENT_REQUESTS:-8}
+  SCRAPY_CONCURRENT_REQUESTS_PER_DOMAIN: ${SCRAPY_CONCURRENT_REQUESTS_PER_DOMAIN:-4}
+  SCRAPY_DOWNLOAD_DELAY: ${SCRAPY_DOWNLOAD_DELAY:-0.5}
+  SCRAPY_AUTOTHROTTLE_ENABLED: "true"
+  SCRAPY_AUTOTHROTTLE_TARGET_CONCURRENCY: "3.0"
+  SCRAPY_RETRY_TIMES: ${SCRAPY_RETRY_TIMES:-3}
+  PARTITION_SIZE_DAYS: ${PARTITION_SIZE_DAYS:-30}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_DIR: /app/logs
+  WRC_DETAIL_BASE: "https://www.workplacerelations.ie"
+  BODY_ID_WRC: ${BODY_ID_WRC:-15376}
+  BODY_ID_LABOUR_COURT: ${BODY_ID_LABOUR_COURT:-3}
+  BODY_ID_EAT: ${BODY_ID_EAT:-2}
+  BODY_ID_EQUALITY: ${BODY_ID_EQUALITY:-1}
+
+services:
+
+  mongodb:
+    image: mongo:7.0
+    container_name: wrc_mongodb
+    restart: unless-stopped
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-adminpass}
+      MONGO_INITDB_DATABASE: ${MONGO_DB:-wrc_db}
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  minio:
+    image: minio/minio:latest
+    container_name: wrc_minio
+    restart: unless-stopped
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  minio_init:
+    image: minio/mc:latest
+    container_name: wrc_minio_init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_LANDING_BUCKET: ${MINIO_LANDING_BUCKET:-wrc-landing-zone}
+      MINIO_TRANSFORMED_BUCKET: ${MINIO_TRANSFORMED_BUCKET:-wrc-transformed-zone}
+    entrypoint: >
+      /bin/sh -c "
+        mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
+        mc mb --ignore-existing local/$${MINIO_LANDING_BUCKET} &&
+        mc mb --ignore-existing local/$${MINIO_TRANSFORMED_BUCKET} &&
+        echo 'Buckets ready.'
+      "
+    restart: on-failure
+
+  scraper:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wrc_scraper
+    environment:
+      <<: *common-env
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio_init:
+        condition: service_completed_successfully
+    command: >
+      sh -c "python -m scrapy crawl wrc
+      -s SCRAPY_SETTINGS_MODULE=wrc_scraper.scrapy_settings
+      -a start_date=${SCRAPE_START_DATE:-2024-01-01}
+      -a end_date=${SCRAPE_END_DATE:-2024-12-31}
+      -a bodies='${SCRAPE_BODIES:-}'"
+    profiles:
+      - scrape
+
+  transformer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wrc_transformer
+    environment:
+      <<: *common-env
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    command: >
+      python transformation/transform.py
+      --start-date ${SCRAPE_START_DATE:-2024-01-01}
+      --end-date ${SCRAPE_END_DATE:-2024-12-31}
+    profiles:
+      - transform
+
+  dagster:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wrc_dagster
+    environment:
+      <<: *common-env
+      DAGSTER_HOME: /app/.dagster
+      MONGO_HOST: mongodb
+      MINIO_ENDPOINT: minio:9000
+    volumes:
+      - ./logs:/app/logs
+      - dagster_home:/app/.dagster
+    ports:
+      - "${DAGSTER_PORT:-3000}:3000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      minio_init:
+        condition: service_completed_successfully
+    command: dagster dev -f orchestration/dagster_pipeline.py -h 0.0.0.0 -p 3000
+    profiles:
+      - dagster
+
+volumes:
+  mongodb_data:
+  minio_data:
+  dagster_home:
