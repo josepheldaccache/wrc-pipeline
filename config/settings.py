@@ -27,7 +27,7 @@ def _env_bool(key: str, default: bool = False) -> bool:
 
 @dataclass(frozen=True)
 class MongoConfig:
-    host: str = field(default_factory=lambda: _env("MONGO_HOST", "localhost"))
+    host: str = field(default_factory=lambda: _env("MONGO_HOST", "mongodb"))
     port: int = field(default_factory=lambda: _env_int("MONGO_PORT", 27017))
     user: str = field(default_factory=lambda: _env("MONGO_USER", "admin"))
     password: str = field(default_factory=lambda: _env("MONGO_PASSWORD", "adminpass"))
@@ -48,7 +48,7 @@ class MongoConfig:
 
 @dataclass(frozen=True)
 class MinioConfig:
-    endpoint: str = field(default_factory=lambda: _env("MINIO_ENDPOINT", "localhost:9000"))
+    endpoint: str = field(default_factory=lambda: _env("MINIO_ENDPOINT", "minio:9000"))
     access_key: str = field(default_factory=lambda: _env("MINIO_ROOT_USER", "minioadmin"))
     secret_key: str = field(default_factory=lambda: _env("MINIO_ROOT_PASSWORD", "minioadmin"))
     secure: bool = field(default_factory=lambda: _env_bool("MINIO_SECURE", False))
@@ -74,19 +74,19 @@ class ScrapingConfig:
         default_factory=lambda: _env("WRC_DETAIL_BASE", "https://www.workplacerelations.ie")
     )
     concurrent_requests: int = field(
-        default_factory=lambda: _env_int("SCRAPY_CONCURRENT_REQUESTS", 8)
+        default_factory=lambda: _env_int("SCRAPY_CONCURRENT_REQUESTS", 32)
     )
     concurrent_per_domain: int = field(
-        default_factory=lambda: _env_int("SCRAPY_CONCURRENT_REQUESTS_PER_DOMAIN", 4)
+        default_factory=lambda: _env_int("SCRAPY_CONCURRENT_REQUESTS_PER_DOMAIN", 16)
     )
     download_delay: float = field(
-        default_factory=lambda: float(_env("SCRAPY_DOWNLOAD_DELAY", "0.5"))
+        default_factory=lambda: float(_env("SCRAPY_DOWNLOAD_DELAY", "0.1"))
     )
     autothrottle: bool = field(
         default_factory=lambda: _env_bool("SCRAPY_AUTOTHROTTLE_ENABLED", True)
     )
     autothrottle_target: float = field(
-        default_factory=lambda: float(_env("SCRAPY_AUTOTHROTTLE_TARGET_CONCURRENCY", "3.0"))
+        default_factory=lambda: float(_env("SCRAPY_AUTOTHROTTLE_TARGET_CONCURRENCY", "8.0"))
     )
     retry_times: int = field(default_factory=lambda: _env_int("SCRAPY_RETRY_TIMES", 3))
     partition_size_days: int = field(
@@ -102,13 +102,13 @@ class ScrapingConfig:
         default_factory=lambda: _env("BODY_ID_WRC", "15376")
     )
     body_id_labour_court: str = field(
-        default_factory=lambda: _env("BODY_ID_LABOUR_COURT", "15377")
+        default_factory=lambda: _env("BODY_ID_LABOUR_COURT", "3")
     )
     body_id_eat: str = field(
-        default_factory=lambda: _env("BODY_ID_EAT", "15378")   # Employment Appeals Tribunal
+        default_factory=lambda: _env("BODY_ID_EAT", "2")   # Employment Appeals Tribunal
     )
     body_id_equality: str = field(
-        default_factory=lambda: _env("BODY_ID_EQUALITY", "15379")  # Equality Tribunal
+        default_factory=lambda: _env("BODY_ID_EQUALITY", "1")  # Equality Tribunal
     )
 
 
